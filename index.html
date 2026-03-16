@@ -19,7 +19,9 @@
   html, body {
     width: 100%;
     height: 100%;
-    overflow-x: hidden;
+    overflow: hidden;
+    position: fixed;
+    inset: 0;
   }
 
   body {
@@ -31,8 +33,6 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 100vh;
-    position: relative;
   }
 
   /* Film grain overlay */
@@ -49,13 +49,15 @@
 
   canvas {
     display: block;
+    flex-shrink: 0;
   }
 
   .text-content {
     text-align: center;
-    margin-top: 2rem;
+    margin-top: 1.5rem;
     position: relative;
     z-index: 10;
+    flex-shrink: 0;
   }
 
   .agency-name {
@@ -146,7 +148,7 @@
   }
 
   @media (max-width: 600px) {
-    .text-content { margin-top: 1.25rem; }
+    .text-content { margin-top: 1rem; }
     .corner { font-size: 0.55rem; }
     .corner--top-left { top: 1rem; left: 1rem; }
     .corner--bottom-right { bottom: 1rem; right: 1rem; }
@@ -171,31 +173,31 @@
   const canvas = document.getElementById('eye');
   const ctx = canvas.getContext('2d');
 
-  // --- Config ---
   const BG = '#f0ece4';
   const INK = '#0a0a0a';
-  const DOT_COLOR = INK;
 
-  let W, H, cx, cy, eyeRadius, pupilRadius, irisRadius;
+  let W, H, cx, cy;
+  let eyeW, eyeH; // half-widths of the almond eye shape
+  let pupilR, irisR;
   let mouseX = 0, mouseY = 0;
   let smoothX = 0, smoothY = 0;
   let dpr = window.devicePixelRatio || 1;
+  let isMobile = false;
 
-  // Orbiting rings config
   const ORBIT_RINGS = [];
   const NUM_ORBIT_RINGS = 5;
 
   function initOrbitRings() {
     ORBIT_RINGS.length = 0;
     for (let i = 0; i < NUM_ORBIT_RINGS; i++) {
-      const radiusFactor = 1.15 + i * 0.18;
-      const numDots = 18 + i * 10;
-      const speed = (0.3 - i * 0.04) * (i % 2 === 0 ? 1 : -1);
-      const dotSize = Math.max(1.2, 2.2 - i * 0.25);
+      const radiusFactor = 1.1 + i * 0.16;
+      const numDots = 20 + i * 12;
+      const speed = (0.25 - i * 0.035) * (i % 2 === 0 ? 1 : -1);
+      const dotSize = Math.max(1, 2 - i * 0.2);
       ORBIT_RINGS.push({
         radiusFactor,
         numDots,
-        speed, // radians per second
+        speed,
         dotSize,
         offset: Math.random() * Math.PI * 2,
       });
@@ -204,13 +206,11 @@
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
-    const isMobile = window.innerWidth < 600;
-    const maxEyeViewport = isMobile ? 0.7 : 0.45;
+    isMobile = window.innerWidth < 600;
     const viewW = window.innerWidth;
     const viewH = window.innerHeight;
 
-    // Canvas takes a portion of viewport
-    const canvasViewH = viewH * 0.58;
+    const canvasViewH = viewH * 0.55;
     const canvasViewW = viewW;
 
     canvas.style.width = canvasViewW + 'px';
@@ -223,52 +223,147 @@
     cx = W / 2;
     cy = H / 2;
 
-    const minDim = Math.min(W, H);
-    eyeRadius = minDim * maxEyeViewport;
-    pupilRadius = eyeRadius * 0.18;
-    irisRadius = eyeRadius * 0.38;
+    // Eye dimensions — wide almond shape
+    const baseSize = isMobile
+      ? Math.min(W * 0.42, H * 0.65)
+      : Math.min(W * 0.3, H * 0.55);
+    eyeW = baseSize * 1.6;  // horizontal half-width (wide)
+    eyeH = baseSize * 0.55; // vertical half-height (narrow)
+    irisR = baseSize * 0.38;
+    pupilR = baseSize * 0.16;
 
     initOrbitRings();
   }
 
-  // --- Halftone dot generation ---
-  // We precompute dot positions for the static eye to avoid recalculating every frame.
-  // Only the pupil/iris position changes with mouse.
+  // --- Eye shape (almond/lemon) ---
+  // Returns a value 0..1 indicating how "inside" the eye the point is.
+  // 0 = outside, 1 = center. Uses a proper almond/vesica shape.
+  function eyeShape(x, y) {
+    // Normalized coords
+    const nx = x / eyeW;
+    const ny = y / eyeH;
 
-  function getDotOpacity(dist, irisCenter) {
-    // Distance from iris center
-    const irisDist = Math.sqrt(
-      (dist.x - irisCenter.x) ** 2 + (dist.y - irisCenter.y) ** 2
-    );
+    // Almond: intersection of two circles
+    // Upper lid arc and lower lid arc
+    // Parametric: the eye boundary at horizontal position nx
+    if (Math.abs(nx) > 1) return 0;
 
-    if (irisDist < pupilRadius) {
-      return 1.0; // solid pupil
+    // The eye opening height varies — widest at center, zero at corners
+    // Using a smooth curve: (1 - nx^2)^power for the lid shape
+    const lidCurve = Math.pow(1 - nx * nx, 1.3);
+
+    // Upper lid is slightly flatter, lower lid more curved
+    const upperLid = lidCurve * eyeH * 1.05;
+    const lowerLid = lidCurve * eyeH * 0.95;
+
+    if (y < -upperLid || y > lowerLid) return 0;
+
+    // How deep inside relative to the lid opening at this x
+    const totalOpening = upperLid + lowerLid;
+    const posInOpening = (y + upperLid) / totalOpening; // 0 at top lid, 1 at bottom
+    // Distance from center of opening (0.5)
+    const distFromMid = Math.abs(posInOpening - 0.5) * 2; // 0 at center, 1 at edges
+
+    // Combine horizontal and vertical for overall "insideness"
+    const hDist = Math.abs(nx);
+    const inside = (1 - distFromMid) * (1 - hDist * hDist);
+    return Math.max(0, Math.min(1, inside));
+  }
+
+  // Returns sharp eye boundary (boolean-ish) for lid edge drawing
+  function isInsideEye(x, y) {
+    const nx = x / eyeW;
+    if (Math.abs(nx) > 1) return false;
+    const lidCurve = Math.pow(1 - nx * nx, 1.3);
+    const upperLid = lidCurve * eyeH * 1.05;
+    const lowerLid = lidCurve * eyeH * 0.95;
+    return y >= -upperLid && y <= lowerLid;
+  }
+
+  // Signed distance to eye boundary (negative = inside)
+  function eyeBorderDist(x, y) {
+    const nx = x / eyeW;
+    if (Math.abs(nx) > 1.05) return Math.abs(nx) * eyeW - eyeW;
+    const clampedNx = Math.max(-1, Math.min(1, nx));
+    const lidCurve = Math.pow(1 - clampedNx * clampedNx, 1.3);
+    const upperLid = lidCurve * eyeH * 1.05;
+    const lowerLid = lidCurve * eyeH * 0.95;
+
+    // Distance to nearest lid edge
+    const distToUpper = Math.abs(y - (-upperLid));
+    const distToLower = Math.abs(y - lowerLid);
+    const distToLid = Math.min(distToUpper, distToLower);
+
+    // Distance to corners (nx = ±1)
+    const distToLeftCorner = Math.sqrt((x + eyeW) ** 2 + y * y);
+    const distToRightCorner = Math.sqrt((x - eyeW) ** 2 + y * y);
+    const distToCorner = Math.min(distToLeftCorner, distToRightCorner);
+
+    const inside = isInsideEye(x, y);
+    const minDist = Math.min(distToLid, distToCorner);
+    return inside ? -minDist : minDist;
+  }
+
+  // --- Dot density/opacity calculation ---
+  function getDotOpacity(x, y, irisCx, irisCy) {
+    const inside = eyeShape(x, y);
+    const borderD = eyeBorderDist(x, y);
+    const irisDist = Math.sqrt((x - irisCx) ** 2 + (y - irisCy) ** 2);
+
+    // --- Pupil ---
+    if (irisDist < pupilR && inside > 0) {
+      return 1.0;
     }
-    if (irisDist < irisRadius) {
-      // Iris — dense halftone with ring modulation
-      const t = (irisDist - pupilRadius) / (irisRadius - pupilRadius);
-      const ring = Math.sin(t * Math.PI * 6) * 0.3;
-      return 0.75 - t * 0.3 + ring;
+
+    // --- Iris ---
+    if (irisDist < irisR && inside > 0) {
+      const t = (irisDist - pupilR) / (irisR - pupilR);
+      // Concentric ring pattern in iris
+      const ringFreq = 12;
+      const ring = Math.sin(t * Math.PI * ringFreq) * 0.5 + 0.5;
+      // Radial fibers
+      const angle = Math.atan2(y - irisCy, x - irisCx);
+      const fiber = Math.sin(angle * 30) * 0.15;
+      // Iris gets lighter toward edge
+      const base = 0.85 - t * 0.35;
+      const density = base + ring * 0.25 + fiber;
+      // Soft edge at iris boundary
+      const edgeFade = 1 - Math.pow(t, 3);
+      return Math.max(0.15, Math.min(1, density * edgeFade));
     }
 
-    // Sclera / outer eye
-    const dFromCenter = Math.sqrt(dist.x ** 2 + dist.y ** 2);
-    const t = dFromCenter / (eyeRadius * 1.8);
-
-    // Eye-shaped mask (almond shape)
-    const angle = Math.atan2(dist.y, dist.x);
-    const almondFactor = Math.pow(Math.abs(Math.sin(angle)), 0.6);
-    const eyeMask = eyeRadius * (0.45 + almondFactor * 0.55);
-
-    if (dFromCenter > eyeMask) {
-      // Outside eye almond — very sparse outer halftone
-      const outerT = (dFromCenter - eyeMask) / (eyeRadius * 1.2);
-      return Math.max(0, 0.25 - outerT * 0.3);
+    // --- Eyelid edge (lash line) ---
+    if (borderD > -8 * dpr && borderD < 4 * dpr && Math.abs(x) < eyeW * 0.95) {
+      // Dense line along the eyelid edges
+      const edgeIntensity = 1 - Math.abs(borderD) / (8 * dpr);
+      if (inside > 0 || borderD < 4 * dpr) {
+        return Math.max(0, edgeIntensity * 0.9);
+      }
     }
 
-    // Inside sclera
-    const sclT = dFromCenter / eyeMask;
-    return 0.35 - sclT * 0.15;
+    // --- Sclera (white of eye) ---
+    if (inside > 0) {
+      // Very light — the sclera should appear white/light
+      // Slight shading near the edges (lid shadows)
+      const edgeShadow = Math.max(0, 1 - inside * 3) * 0.25;
+      // Slight shadow near iris
+      const irisProximity = Math.max(0, 1 - (irisDist - irisR) / (irisR * 0.8)) * 0.1;
+      return Math.max(0.02, edgeShadow + irisProximity);
+    }
+
+    // --- Outside the eye: lid skin texture / halftone field ---
+    if (borderD < 30 * dpr) {
+      // Skin/lid area near the eye — medium density halftone
+      const dist = Math.max(0, borderD);
+      const t = dist / (30 * dpr);
+      return Math.max(0, 0.35 - t * 0.15);
+    }
+
+    // --- Far outer field: sparse dots extending to edges ---
+    const distFromCenter = Math.sqrt(x * x + y * y);
+    const maxDist = Math.max(W, H) * 0.6;
+    const farT = Math.min(1, distFromCenter / maxDist);
+    return Math.max(0, 0.18 - farT * 0.18);
   }
 
   function isInStarHighlight(px, py, starCx, starCy, size) {
@@ -276,12 +371,9 @@
     const dy = py - starCy;
     const dist = Math.sqrt(dx * dx + dy * dy);
     if (dist > size) return false;
-
-    // 4-pointed star shape
     const angle = Math.atan2(dy, dx);
-    const starShape =
-      Math.pow(Math.abs(Math.cos(angle * 2)), 3) * size;
-    return dist < starShape * 0.85 + size * 0.1;
+    const starShape = Math.pow(Math.abs(Math.cos(angle * 2)), 4) * size;
+    return dist < starShape * 0.7 + size * 0.12;
   }
 
   // --- Precompute grid dots ---
@@ -289,14 +381,15 @@
 
   function buildGrid() {
     gridDots = [];
-    const spacing = Math.max(6, Math.round(8 * dpr));
-    const extent = Math.max(W, H) * 0.85;
+    const spacing = Math.max(5, Math.round(7 * dpr));
+    const extentX = W * 0.52;
+    const extentY = H * 0.52;
 
-    for (let y = -extent; y <= extent; y += spacing) {
-      for (let x = -extent; x <= extent; x += spacing) {
-        const distFromCenter = Math.sqrt(x * x + y * y);
-        if (distFromCenter > extent) continue;
-        gridDots.push({ x, y, dist: distFromCenter });
+    for (let y = -extentY; y <= extentY; y += spacing) {
+      // Slight row offset for organic halftone grid
+      const rowOffset = (Math.round(y / spacing) % 2) * spacing * 0.5;
+      for (let x = -extentX; x <= extentX; x += spacing) {
+        gridDots.push({ x: x + rowOffset, y });
       }
     }
   }
@@ -305,97 +398,95 @@
   let time = 0;
 
   function draw(ts) {
-    const dt = ts / 1000;
-    time = dt;
+    time = ts / 1000;
+
+    // --- Mobile: automatic slow drift ---
+    if (isMobile) {
+      const period1 = 5.0; // seconds for full cycle
+      const period2 = 7.0;
+      mouseX = window.innerWidth / 2 + Math.sin(time / period1 * Math.PI * 2) * window.innerWidth * 0.3;
+      mouseY = window.innerHeight / 2 + Math.cos(time / period2 * Math.PI * 2) * window.innerHeight * 0.2;
+    }
 
     // Smooth mouse tracking
-    smoothX += (mouseX - smoothX) * 0.08;
-    smoothY += (mouseY - smoothY) * 0.08;
+    smoothX += (mouseX - smoothX) * 0.06;
+    smoothY += (mouseY - smoothY) * 0.06;
 
-    // Pupil offset based on mouse (max ~20px in canvas coords)
+    // Pupil/iris offset (max ~20px canvas units)
     const maxShift = 20 * dpr;
     const mDx = smoothX * dpr - cx;
     const mDy = smoothY * dpr - cy;
     const mDist = Math.sqrt(mDx * mDx + mDy * mDy) || 1;
-    const shiftFactor = Math.min(1, mDist / (eyeRadius * 2));
-    const irisOffX = (mDx / mDist) * maxShift * shiftFactor;
-    const irisOffY = (mDy / mDist) * maxShift * shiftFactor;
-
-    const irisCenter = { x: irisOffX, y: irisOffY };
+    const shiftFactor = Math.min(1, mDist / (Math.max(W, H) * 0.5));
+    const irisCx = (mDx / mDist) * maxShift * shiftFactor;
+    const irisCy = (mDy / mDist) * maxShift * shiftFactor;
 
     // Clear
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, W, H);
 
-    // Draw halftone dots
-    ctx.fillStyle = DOT_COLOR;
+    // Star highlight position (upper-left of pupil center)
+    const starCx = irisCx - pupilR * 0.28;
+    const starCy = irisCy - pupilR * 0.32;
+    const starSize = pupilR * 0.5;
 
-    const starCx = irisOffX - pupilRadius * 0.3;
-    const starCy = irisOffY - pupilRadius * 0.35;
-    const starSize = pupilRadius * 0.55;
+    // Draw all halftone dots
+    ctx.fillStyle = INK;
 
     for (let i = 0; i < gridDots.length; i++) {
       const dot = gridDots[i];
-      const op = getDotOpacity(
-        { x: dot.x, y: dot.y },
-        irisCenter
-      );
+      const x = dot.x;
+      const y = dot.y;
 
+      const op = getDotOpacity(x, y, irisCx, irisCy);
       if (op <= 0.02) continue;
 
-      // Check star highlight — skip dots in the star (negative space)
-      const globalX = dot.x;
-      const globalY = dot.y;
-      const irisDist = Math.sqrt(
-        (globalX - irisCenter.x) ** 2 + (globalY - irisCenter.y) ** 2
-      );
-
-      if (irisDist < pupilRadius * 1.1) {
-        if (isInStarHighlight(globalX, globalY, starCx, starCy, starSize)) {
+      // Star highlight cutout in pupil
+      const irisDist = Math.sqrt((x - irisCx) ** 2 + (y - irisCy) ** 2);
+      if (irisDist < pupilR * 1.15) {
+        if (isInStarHighlight(x, y, starCx, starCy, starSize)) {
           continue;
         }
       }
 
-      const baseSize = Math.max(1, 3.5 * dpr * op);
-      // Vary dot size slightly for organic feel
-      const sizeNoise = 0.85 + 0.3 * ((Math.sin(dot.x * 0.05 + dot.y * 0.07) + 1) * 0.5);
-      const r = baseSize * sizeNoise * 0.5;
+      // Dot radius based on density
+      const baseR = Math.max(0.5, 3.2 * dpr * op);
+      // Subtle organic variation
+      const noise = 0.88 + 0.24 * ((Math.sin(x * 0.04 + y * 0.06) + 1) * 0.5);
+      const r = baseR * noise * 0.5;
 
-      if (r < 0.3) continue;
+      if (r < 0.25) continue;
 
-      const screenX = cx + globalX;
-      const screenY = cy + globalY;
+      const sx = cx + x;
+      const sy = cy + y;
 
-      // Simple circle fill — batch by using rect for tiny dots for perf
-      if (r < 1.5) {
-        ctx.globalAlpha = op;
-        ctx.fillRect(screenX - r, screenY - r, r * 2, r * 2);
+      ctx.globalAlpha = Math.min(1, op * 1.1);
+
+      if (r < 1.2) {
+        ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
       } else {
-        ctx.globalAlpha = op;
         ctx.beginPath();
-        ctx.arc(screenX, screenY, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     // --- Orbiting dots ---
-    ctx.globalAlpha = 0.6;
-    ctx.fillStyle = DOT_COLOR;
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = INK;
 
     for (let r = 0; r < ORBIT_RINGS.length; r++) {
       const ring = ORBIT_RINGS[r];
-      const orbitR = eyeRadius * ring.radiusFactor;
+      const orbitRx = eyeW * ring.radiusFactor;
+      const orbitRy = eyeH * ring.radiusFactor * 1.3;
       const angle = ring.offset + time * ring.speed;
 
       for (let d = 0; d < ring.numDots; d++) {
         const a = angle + (d / ring.numDots) * Math.PI * 2;
-        const dx = Math.cos(a) * orbitR;
-        const dy = Math.sin(a) * orbitR * 0.55; // slight vertical squish for perspective
-        const sx = cx + dx;
-        const sy = cy + dy;
+        const sx = cx + Math.cos(a) * orbitRx;
+        const sy = cy + Math.sin(a) * orbitRy;
 
-        // Fade dots that overlap with text area
-        if (sy > H - 10 * dpr) continue;
+        if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
 
         const dotR = ring.dotSize * dpr;
         ctx.beginPath();
@@ -405,38 +496,16 @@
     }
 
     ctx.globalAlpha = 1;
-
     requestAnimationFrame(draw);
   }
 
   // --- Events ---
-  function onMouseMove(e) {
-    mouseX = e.clientX;
-    mouseY = e.clientY;
-  }
-
-  function onTouchMove(e) {
-    if (e.touches.length > 0) {
-      mouseX = e.touches[0].clientX;
-      mouseY = e.touches[0].clientY;
+  window.addEventListener('mousemove', function (e) {
+    if (!isMobile) {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
     }
-  }
-
-  function onDeviceOrientation(e) {
-    if (e.gamma !== null && e.beta !== null) {
-      // Map tilt to screen coords
-      mouseX = (window.innerWidth / 2) + (e.gamma / 45) * (window.innerWidth / 2);
-      mouseY = (window.innerHeight / 2) + ((e.beta - 45) / 45) * (window.innerHeight / 2);
-    }
-  }
-
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('touchmove', onTouchMove, { passive: true });
-  window.addEventListener('touchstart', onTouchMove, { passive: true });
-
-  if (window.DeviceOrientationEvent) {
-    window.addEventListener('deviceorientation', onDeviceOrientation);
-  }
+  });
 
   function init() {
     mouseX = window.innerWidth / 2;
