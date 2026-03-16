@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>eyeballs agency — we make the world watch</title>
+<meta name="description" content="eyeballs agency — a YouTube growth agency. Coming soon.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Mono:wght@300&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #f0ece4;
+    --ink: #0a0a0a;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow-x: hidden;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    cursor: crosshair;
+    font-family: 'DM Mono', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    position: relative;
+  }
+
+  /* Film grain overlay */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 100;
+    opacity: 0.04;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    background-size: 256px 256px;
+  }
+
+  canvas {
+    display: block;
+  }
+
+  .text-content {
+    text-align: center;
+    margin-top: 2rem;
+    position: relative;
+    z-index: 10;
+  }
+
+  .agency-name {
+    font-family: 'Instrument Serif', serif;
+    font-size: clamp(2rem, 6vw, 4.5rem);
+    font-weight: 400;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    opacity: 0;
+    transform: translateY(16px);
+    animation: fadeUp 0.8s ease forwards;
+    animation-delay: 0.3s;
+  }
+
+  .tagline {
+    font-family: 'DM Mono', monospace;
+    font-weight: 300;
+    font-size: clamp(0.6rem, 1.5vw, 0.85rem);
+    text-transform: uppercase;
+    letter-spacing: 0.15em;
+    margin-top: 0.75rem;
+    opacity: 0;
+    transform: translateY(16px);
+    animation: fadeUp 0.8s ease forwards;
+    animation-delay: 0.55s;
+  }
+
+  .coming-soon {
+    display: inline-block;
+    margin-top: 1.5rem;
+    padding: 0.4em 1.4em;
+    border: 1px solid rgba(10, 10, 10, 0.25);
+    border-radius: 100px;
+    font-family: 'DM Mono', monospace;
+    font-weight: 300;
+    font-size: clamp(0.5rem, 1vw, 0.65rem);
+    text-transform: uppercase;
+    letter-spacing: 0.25em;
+    color: rgba(10, 10, 10, 0.45);
+    opacity: 0;
+    transform: translateY(16px);
+    animation: fadeUp 0.8s ease forwards;
+    animation-delay: 0.8s;
+  }
+
+  .corner {
+    position: fixed;
+    font-family: 'DM Mono', monospace;
+    font-weight: 300;
+    font-size: 0.65rem;
+    letter-spacing: 0.08em;
+    color: rgba(10, 10, 10, 0.3);
+    z-index: 10;
+    opacity: 0;
+    animation: fadeIn 1s ease forwards;
+    animation-delay: 1s;
+  }
+
+  .corner--top-left {
+    top: 1.5rem;
+    left: 1.5rem;
+  }
+
+  .corner--bottom-right {
+    bottom: 1.5rem;
+    right: 1.5rem;
+  }
+
+  .corner--bottom-right a {
+    color: inherit;
+    text-decoration: none;
+    transition: color 0.3s ease;
+  }
+
+  .corner--bottom-right a:hover {
+    color: var(--ink);
+  }
+
+  @keyframes fadeUp {
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes fadeIn {
+    to { opacity: 1; }
+  }
+
+  @media (max-width: 600px) {
+    .text-content { margin-top: 1.25rem; }
+    .corner { font-size: 0.55rem; }
+    .corner--top-left { top: 1rem; left: 1rem; }
+    .corner--bottom-right { bottom: 1rem; right: 1rem; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="eye"></canvas>
+
+<div class="text-content">
+  <h1 class="agency-name">eyeballs agency</h1>
+  <p class="tagline">we make the world watch</p>
+  <p><span class="coming-soon">coming soon</span></p>
+</div>
+
+<div class="corner corner--top-left">est. 2026</div>
+<div class="corner corner--bottom-right"><a href="mailto:hello@eyeballs.agency">hello@eyeballs.agency</a></div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('eye');
+  const ctx = canvas.getContext('2d');
+
+  // --- Config ---
+  const BG = '#f0ece4';
+  const INK = '#0a0a0a';
+  const DOT_COLOR = INK;
+
+  let W, H, cx, cy, eyeRadius, pupilRadius, irisRadius;
+  let mouseX = 0, mouseY = 0;
+  let smoothX = 0, smoothY = 0;
+  let dpr = window.devicePixelRatio || 1;
+
+  // Orbiting rings config
+  const ORBIT_RINGS = [];
+  const NUM_ORBIT_RINGS = 5;
+
+  function initOrbitRings() {
+    ORBIT_RINGS.length = 0;
+    for (let i = 0; i < NUM_ORBIT_RINGS; i++) {
+      const radiusFactor = 1.15 + i * 0.18;
+      const numDots = 18 + i * 10;
+      const speed = (0.3 - i * 0.04) * (i % 2 === 0 ? 1 : -1);
+      const dotSize = Math.max(1.2, 2.2 - i * 0.25);
+      ORBIT_RINGS.push({
+        radiusFactor,
+        numDots,
+        speed, // radians per second
+        dotSize,
+        offset: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const isMobile = window.innerWidth < 600;
+    const maxEyeViewport = isMobile ? 0.7 : 0.45;
+    const viewW = window.innerWidth;
+    const viewH = window.innerHeight;
+
+    // Canvas takes a portion of viewport
+    const canvasViewH = viewH * 0.58;
+    const canvasViewW = viewW;
+
+    canvas.style.width = canvasViewW + 'px';
+    canvas.style.height = canvasViewH + 'px';
+    W = Math.round(canvasViewW * dpr);
+    H = Math.round(canvasViewH * dpr);
+    canvas.width = W;
+    canvas.height = H;
+
+    cx = W / 2;
+    cy = H / 2;
+
+    const minDim = Math.min(W, H);
+    eyeRadius = minDim * maxEyeViewport;
+    pupilRadius = eyeRadius * 0.18;
+    irisRadius = eyeRadius * 0.38;
+
+    initOrbitRings();
+  }
+
+  // --- Halftone dot generation ---
+  // We precompute dot positions for the static eye to avoid recalculating every frame.
+  // Only the pupil/iris position changes with mouse.
+
+  function getDotOpacity(dist, irisCenter) {
+    // Distance from iris center
+    const irisDist = Math.sqrt(
+      (dist.x - irisCenter.x) ** 2 + (dist.y - irisCenter.y) ** 2
+    );
+
+    if (irisDist < pupilRadius) {
+      return 1.0; // solid pupil
+    }
+    if (irisDist < irisRadius) {
+      // Iris — dense halftone with ring modulation
+      const t = (irisDist - pupilRadius) / (irisRadius - pupilRadius);
+      const ring = Math.sin(t * Math.PI * 6) * 0.3;
+      return 0.75 - t * 0.3 + ring;
+    }
+
+    // Sclera / outer eye
+    const dFromCenter = Math.sqrt(dist.x ** 2 + dist.y ** 2);
+    const t = dFromCenter / (eyeRadius * 1.8);
+
+    // Eye-shaped mask (almond shape)
+    const angle = Math.atan2(dist.y, dist.x);
+    const almondFactor = Math.pow(Math.abs(Math.sin(angle)), 0.6);
+    const eyeMask = eyeRadius * (0.45 + almondFactor * 0.55);
+
+    if (dFromCenter > eyeMask) {
+      // Outside eye almond — very sparse outer halftone
+      const outerT = (dFromCenter - eyeMask) / (eyeRadius * 1.2);
+      return Math.max(0, 0.25 - outerT * 0.3);
+    }
+
+    // Inside sclera
+    const sclT = dFromCenter / eyeMask;
+    return 0.35 - sclT * 0.15;
+  }
+
+  function isInStarHighlight(px, py, starCx, starCy, size) {
+    const dx = px - starCx;
+    const dy = py - starCy;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > size) return false;
+
+    // 4-pointed star shape
+    const angle = Math.atan2(dy, dx);
+    const starShape =
+      Math.pow(Math.abs(Math.cos(angle * 2)), 3) * size;
+    return dist < starShape * 0.85 + size * 0.1;
+  }
+
+  // --- Precompute grid dots ---
+  let gridDots = [];
+
+  function buildGrid() {
+    gridDots = [];
+    const spacing = Math.max(6, Math.round(8 * dpr));
+    const extent = Math.max(W, H) * 0.85;
+
+    for (let y = -extent; y <= extent; y += spacing) {
+      for (let x = -extent; x <= extent; x += spacing) {
+        const distFromCenter = Math.sqrt(x * x + y * y);
+        if (distFromCenter > extent) continue;
+        gridDots.push({ x, y, dist: distFromCenter });
+      }
+    }
+  }
+
+  // --- Draw ---
+  let time = 0;
+
+  function draw(ts) {
+    const dt = ts / 1000;
+    time = dt;
+
+    // Smooth mouse tracking
+    smoothX += (mouseX - smoothX) * 0.08;
+    smoothY += (mouseY - smoothY) * 0.08;
+
+    // Pupil offset based on mouse (max ~20px in canvas coords)
+    const maxShift = 20 * dpr;
+    const mDx = smoothX * dpr - cx;
+    const mDy = smoothY * dpr - cy;
+    const mDist = Math.sqrt(mDx * mDx + mDy * mDy) || 1;
+    const shiftFactor = Math.min(1, mDist / (eyeRadius * 2));
+    const irisOffX = (mDx / mDist) * maxShift * shiftFactor;
+    const irisOffY = (mDy / mDist) * maxShift * shiftFactor;
+
+    const irisCenter = { x: irisOffX, y: irisOffY };
+
+    // Clear
+    ctx.fillStyle = BG;
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw halftone dots
+    ctx.fillStyle = DOT_COLOR;
+
+    const starCx = irisOffX - pupilRadius * 0.3;
+    const starCy = irisOffY - pupilRadius * 0.35;
+    const starSize = pupilRadius * 0.55;
+
+    for (let i = 0; i < gridDots.length; i++) {
+      const dot = gridDots[i];
+      const op = getDotOpacity(
+        { x: dot.x, y: dot.y },
+        irisCenter
+      );
+
+      if (op <= 0.02) continue;
+
+      // Check star highlight — skip dots in the star (negative space)
+      const globalX = dot.x;
+      const globalY = dot.y;
+      const irisDist = Math.sqrt(
+        (globalX - irisCenter.x) ** 2 + (globalY - irisCenter.y) ** 2
+      );
+
+      if (irisDist < pupilRadius * 1.1) {
+        if (isInStarHighlight(globalX, globalY, starCx, starCy, starSize)) {
+          continue;
+        }
+      }
+
+      const baseSize = Math.max(1, 3.5 * dpr * op);
+      // Vary dot size slightly for organic feel
+      const sizeNoise = 0.85 + 0.3 * ((Math.sin(dot.x * 0.05 + dot.y * 0.07) + 1) * 0.5);
+      const r = baseSize * sizeNoise * 0.5;
+
+      if (r < 0.3) continue;
+
+      const screenX = cx + globalX;
+      const screenY = cy + globalY;
+
+      // Simple circle fill — batch by using rect for tiny dots for perf
+      if (r < 1.5) {
+        ctx.globalAlpha = op;
+        ctx.fillRect(screenX - r, screenY - r, r * 2, r * 2);
+      } else {
+        ctx.globalAlpha = op;
+        ctx.beginPath();
+        ctx.arc(screenX, screenY, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // --- Orbiting dots ---
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = DOT_COLOR;
+
+    for (let r = 0; r < ORBIT_RINGS.length; r++) {
+      const ring = ORBIT_RINGS[r];
+      const orbitR = eyeRadius * ring.radiusFactor;
+      const angle = ring.offset + time * ring.speed;
+
+      for (let d = 0; d < ring.numDots; d++) {
+        const a = angle + (d / ring.numDots) * Math.PI * 2;
+        const dx = Math.cos(a) * orbitR;
+        const dy = Math.sin(a) * orbitR * 0.55; // slight vertical squish for perspective
+        const sx = cx + dx;
+        const sy = cy + dy;
+
+        // Fade dots that overlap with text area
+        if (sy > H - 10 * dpr) continue;
+
+        const dotR = ring.dotSize * dpr;
+        ctx.beginPath();
+        ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(draw);
+  }
+
+  // --- Events ---
+  function onMouseMove(e) {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+  }
+
+  function onTouchMove(e) {
+    if (e.touches.length > 0) {
+      mouseX = e.touches[0].clientX;
+      mouseY = e.touches[0].clientY;
+    }
+  }
+
+  function onDeviceOrientation(e) {
+    if (e.gamma !== null && e.beta !== null) {
+      // Map tilt to screen coords
+      mouseX = (window.innerWidth / 2) + (e.gamma / 45) * (window.innerWidth / 2);
+      mouseY = (window.innerHeight / 2) + ((e.beta - 45) / 45) * (window.innerHeight / 2);
+    }
+  }
+
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('touchmove', onTouchMove, { passive: true });
+  window.addEventListener('touchstart', onTouchMove, { passive: true });
+
+  if (window.DeviceOrientationEvent) {
+    window.addEventListener('deviceorientation', onDeviceOrientation);
+  }
+
+  function init() {
+    mouseX = window.innerWidth / 2;
+    mouseY = window.innerHeight / 2;
+    smoothX = mouseX;
+    smoothY = mouseY;
+    resize();
+    buildGrid();
+    requestAnimationFrame(draw);
+  }
+
+  let resizeTimer;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      resize();
+      buildGrid();
+    }, 150);
+  });
+
+  init();
+})();
+</script>
+
+</body>
+</html>
